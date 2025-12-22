@@ -81,9 +81,18 @@ class PreflightChecks:
         
         battery = self.vehicle.battery
         
-        if battery.voltage is None:
-            MissionLogger.warning("Battery voltage unavailable")
-            return True  # Continue for SITL
+        # Detect SITL environment
+        is_sitl = (self.vehicle.version.release is None or 
+                  "dev" in str(self.vehicle.version) or
+                  battery.voltage == 0.0)
+        
+        if battery.voltage is None or battery.voltage <= 0:
+            if is_sitl:
+                MissionLogger.warning("Battery voltage unavailable (SITL simulation) - skipping check")
+                return True
+            else:
+                MissionLogger.error("Battery voltage invalid on real vehicle")
+                return False
         
         if battery.voltage < min_voltage:
             MissionLogger.error(f"Battery too low: {battery.voltage}V (minimum: {min_voltage}V)")

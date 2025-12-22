@@ -97,7 +97,7 @@ echo -e "${GREEN}✓ Home location: $HOME_LOCATION${NC}"
 # Step 4: Kill existing SITL
 echo ""
 echo -e "${YELLOW}[3/5] Cleaning Up${NC}"
-pkill -9 -f arducopter 2>/dev/null || true
+pkill -9 -f arduplane 2>/dev/null || true
 pkill -9 -f sim_vehicle 2>/dev/null || true
 pkill -9 -f MAVProxy 2>/dev/null || true
 sleep 2
@@ -117,11 +117,11 @@ export PATH=/usr/bin:/bin:/usr/local/bin:/usr/sbin:/sbin:$PATH
 cd ~/ardupilot
 
 # Start SITL directly (bypass sim_vehicle.py terminal issues)
-/home/vishnu/ardupilot/build/sitl/bin/arducopter \
-    --model + \
+/home/vishnu/ardupilot/build/sitl/bin/arduplane \
+    --model quadplane \
     --speedup 1 \
     --slave 0 \
-    --defaults /home/vishnu/ardupilot/Tools/autotest/default_params/copter.parm \
+    --defaults /home/vishnu/ardupilot/Tools/autotest/default_params/quadplane.parm \
     --sim-address=127.0.0.1 \
     -I0 \
     --home "$HOME_LOCATION" \
@@ -139,8 +139,6 @@ mavproxy.py \
     > /tmp/mavproxy.log 2>&1 &
 
 MAVPROXY_PID=$!
-
-SITL_PID=$!
 cd "$PROJECT_DIR"
 
 echo -e "${GREEN}✓ SITL started (PID: $SITL_PID)${NC}"
