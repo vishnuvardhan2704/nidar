@@ -38,6 +38,7 @@ class MissionController:
         # Abort flag and lock for thread-safe abort handling
         self.abort_flag = False
         self.abort_lock = threading.Lock()
+        self.abort_mode = 'rtl'  # Default abort mode
     
     def connect(self):
         """Establish connection to vehicle."""
@@ -155,8 +156,12 @@ class MissionController:
             # Check abort after takeoff
             with self.abort_lock:
                 if self.abort_flag:
-                    MissionLogger.warning("Mission aborted - initiating RTL")
-                    self.safety.return_to_launch()
+                    if self.abort_mode == 'land':
+                        MissionLogger.warning("Mission aborted - initiating emergency landing")
+                        self.safety.emergency_land()
+                    else:
+                        MissionLogger.warning("Mission aborted - initiating RTL")
+                        self.safety.return_to_launch()
                     return False
             
             # Step 5: Switch to AUTO mode for waypoint navigation
@@ -166,15 +171,51 @@ class MissionController:
                 self.safety.return_to_launch()
                 return False
             
-            # Step 6: Monitor mission progress with abort checking
+            # Step 6: Monitor mission progress with abort checking and battery monitoring
             last_waypoint = 0
             while True:
                 # Check abort flag
                 with self.abort_lock:
                     if self.abort_flag:
-                        MissionLogger.warning("Mission aborted during flight - initiating RTL")
+                        if self.abort_mode == 'land':
+                            MissionLogger.warning("Mission aborted during flight - initiating emergency landing")
+                            self.safety.emergency_land()
+                            # Wait for landing to complete
+                            while not self.safety.monitor_landing():
+                                time.sleep(2)
+                            return False
+                        elif self.abort_mode in ['rtl', 'quit']:
+                            MissionLogger.warning("Mission aborted during flight - initiating RTL")
+                            self.safety.return_to_launch()
+                            # Wait for RTL and landing to complete
+                            while not self.safety.monitor_landing():
+                                time.sleep(2)
+                            return False
+                        else:
+                            MissionLogger.warning("Mission aborted during flight - initiating RTL")
+                            self.safety.return_to_launch()
+                            # Wait for RTL and landing to complete
+                            while not self.safety.monitor_landing():
+                                time.sleep(2)
+                            return False
+                
+                # Check battery level for failsafe
+                battery = self.vehicle.battery
+                if battery and battery.level is not None:
+                    battery_percent = battery.level
+                    
+                    # Critical battery - immediate RTL
+                    if battery_percent <= 15:
+                        MissionLogger.error(f"CRITICAL BATTERY: {battery_percent}% - Initiating immediate RTL")
                         self.safety.return_to_launch()
+                        # Wait for RTL and landing to complete
+                        while not self.safety.monitor_landing():
+                            time.sleep(2)
                         return False
+                    
+                    # Low battery warning
+                    elif battery_percent <= 25:
+                        MissionLogger.warning(f"LOW BATTERY WARNING: {battery_percent}%")
                 
                 status = self.mission.get_mission_status()
                 current_wp = status['current_waypoint']
@@ -184,7 +225,8 @@ class MissionController:
                     MissionLogger.state(
                         f"Waypoint {current_wp}/{status['total_waypoints']} | "
                         f"Alt: {status['altitude']:.1f}m | "
-                        f"Speed: {status['groundspeed']:.1f}m/s"
+                        f"Speed: {status['groundspeed']:.1f}m/s | "
+                        f"Battery: {battery.level if battery and battery.level else 'N/A'}%"
                     )
                     last_waypoint = current_wp
                 
@@ -201,10 +243,6 @@ class MissionController:
             # Step 8: Monitor landing
             while not self.safety.monitor_landing():
                 time.sleep(2)
-            
-            MissionLogger.success("Mission completed successfully!")
-            return True
-            time.sleep(2)
             
             MissionLogger.success("Mission completed successfully!")
             return True
@@ -242,15 +280,63 @@ class MissionController:
 
 
 def abort_listener(controller):
-    """Listen for abort command in separate thread."""
+    """Listen for abort command in separate thread with enhanced interface."""
+    print("\n" + "="*60)
+    print("🚁 MISSION CONTROL INTERFACE")
+    print("="*60)
+    print("Commands:")
+    print("  'abort'     - Return to launch (RTL)")
+    print("  'land'      - Emergency land at current location")
+    print("  'status'    - Show current mission status")
+    print("  'quit'      - Exit mission control")
+    print("="*60)
+    print("Type your command:")
+    
     while not controller.abort_flag:
         try:
             user_input = input().strip().lower()
+            
             if user_input == 'abort':
                 with controller.abort_lock:
                     controller.abort_flag = True
-                MissionLogger.warning("⚠️  ABORT COMMAND RECEIVED!")
+                    controller.abort_mode = 'rtl'  # Return to launch
+                MissionLogger.warning("⚠️  ABORT COMMAND RECEIVED - INITIATING RTL!")
                 break
+                
+            elif user_input == 'land':
+                with controller.abort_lock:
+                    controller.abort_flag = True
+                    controller.abort_mode = 'land'  # Emergency land
+                MissionLogger.warning("⚠️  EMERGENCY LAND COMMAND RECEIVED!")
+                break
+                
+            elif user_input == 'status':
+                if controller.vehicle:
+                    battery = controller.vehicle.battery
+                    location = controller.vehicle.location.global_relative_frame
+                    mode = controller.vehicle.mode.name
+                    
+                    print(f"\n📊 MISSION STATUS:")
+                    print(f"   Mode: {mode}")
+                    print(f"   Altitude: {location.alt:.1f}m" if location else "   Altitude: N/A")
+                    print(f"   Battery: {battery.level}% ({battery.voltage}V)" if battery and battery.level else "   Battery: N/A")
+                    print(f"   Armed: {controller.vehicle.armed}")
+                    print("   Type 'status' again for updated info\n")
+                else:
+                    print("❌ No vehicle connected")
+                    
+            elif user_input == 'quit':
+                MissionLogger.warning("User requested mission exit")
+                with controller.abort_lock:
+                    controller.abort_flag = True
+                    controller.abort_mode = 'quit'
+                break
+                
+            elif user_input:
+                print(f"Unknown command: '{user_input}'. Type 'abort', 'land', 'status', or 'quit'")
+                
+        except KeyboardInterrupt:
+            print("\nKeyboard interrupt - use 'abort', 'land', or 'quit' commands")
         except:
             break
 

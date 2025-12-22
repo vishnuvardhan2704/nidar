@@ -3,6 +3,7 @@ Mission waypoint definitions.
 Define your autonomous flight path here.
 """
 
+import os
 from dronekit import LocationGlobalRelative
 
 
@@ -15,10 +16,26 @@ class MissionData:
     # Default airspeed (m/s)
     DEFAULT_AIRSPEED = 5.0
     
+    # Mission source: 'static' or 'kml'
+    MISSION_SOURCE = os.getenv('MISSION_SOURCE', 'static')
+    
+    # KML file path (for KML missions)
+    KML_FILE = os.getenv('KML_FILE', 'missions/aoi.kml')
+    
+    # KML mission altitude (meters)
+    KML_ALTITUDE = float(os.getenv('KML_ALTITUDE', '15.24'))
+    
     @staticmethod
     def get_waypoints():
         """
         Returns list of mission waypoints.
+        
+        Mission source can be controlled via environment variable:
+          export MISSION_SOURCE=kml
+          export KML_FILE=missions/my_area.kml
+          export KML_ALTITUDE=20.0
+          
+        Or keep default MISSION_SOURCE=static for hardcoded waypoints.
         
         Each waypoint is a LocationGlobalRelative object:
         - latitude (degrees)
@@ -37,6 +54,17 @@ class MissionData:
         
         Current pattern: Hexagon with 6 waypoints, ~30m apart, 10m altitude
         """
+        
+        if MissionData.MISSION_SOURCE == 'kml':
+            # Load waypoints from KML file
+            from mission.kml_loader import load_waypoints_from_kml
+            
+            if not os.path.exists(MissionData.KML_FILE):
+                raise FileNotFoundError(f"KML file not found: {MissionData.KML_FILE}")
+            
+            return load_waypoints_from_kml(MissionData.KML_FILE, MissionData.KML_ALTITUDE)
+        
+        # Static waypoints (default)
         waypoints = [
             # Waypoint 1: North - Starting point
             LocationGlobalRelative(-35.3632607, 149.1652351, 10.0),
@@ -63,4 +91,10 @@ class MissionData:
     def get_mission_summary():
         """Returns human-readable mission summary."""
         waypoints = MissionData.get_waypoints()
+        
+        if MissionData.MISSION_SOURCE == 'kml':
+            from mission.kml_loader import get_kml_mission_summary
+            return get_kml_mission_summary(waypoints)
+        
         return f"Mission: {len(waypoints)} waypoints at {MissionData.TAKEOFF_ALTITUDE}m altitude"
+

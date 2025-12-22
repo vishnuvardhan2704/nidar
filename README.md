@@ -1,114 +1,324 @@
-# Autonomous Drone Navigation System
-## ArduPilot + DroneKit + QGroundControl
+# ArduPilot Autonomous Survey Drone System
 
-Production-quality autonomous waypoint navigation for ArduCopter using ArduPilot SITL simulation and real Pixhawk hardware.
+**Production-Grade Autonomous Navigation with KML-Based Coverage Path Planning**
+
+This project implements a complete autonomous survey drone system using ArduPilot SITL, DroneKit, and intelligent coverage path planning. The system replaces traditional PX4 + ROS2 offboard control with ArduPilot's robust mission-based AUTO mode, eliminating the complexity of setpoint streaming while maintaining precise waypoint navigation.
 
 ---
 
-## 🎯 Project Overview
+## 📋 Table of Contents
 
-This system provides **fully autonomous waypoint navigation** with:
-- ✅ **3 waypoints** in triangle pattern (~100 feet / 30 meters apart)
-- ✅ **5-second hover** at each waypoint for inspection/photography
-- ✅ **Automatic takeoff, navigation, and return-to-launch**
-- ✅ **Emergency abort** capability (type `abort` anytime)
-- ✅ **QGroundControl** integration for real-time telemetry and map visualization
-- ✅ **Comprehensive pre-flight safety checks**
-- ✅ **Mission-based AUTO mode** (ArduPilot native waypoint system)
+- [Overview](#overview)
+- [Quick Start](#quick-start)
+- [System Architecture](#system-architecture)
+- [How It Works](#how-it-works)
+- [ArduPilot vs PX4: Key Differences](#ardupilot-vs-px4-key-differences)
+- [Installation](#installation)
+- [Project Structure](#project-structure)
+- [Running the System](#running-the-system)
+- [Mission Control Interface](#mission-control-interface)
+- [Mission Configuration](#mission-configuration)
+- [Coordinate Systems](#coordinate-systems)
+- [Mission Execution Timeline](#mission-execution-timeline)
+- [Safety Features](#safety-features)
+- [Real Hardware Deployment](#real-hardware-deployment)
+- [Troubleshooting](#troubleshooting)
 
-### Mission Profile
+---
+
+## 🎯 Overview
+
+### Purpose
+
+This system enables autonomous survey missions for aerial coverage of defined areas. Key capabilities:
+
+- **KML-Based Mission Planning**: Define survey areas using Google Earth KML files
+- **Intelligent Coverage Paths**: Automatic lawn-mower pattern generation with optimized turns
+- **Mission-Based Control**: ArduPilot AUTO mode (no setpoint streaming required)
+- **Production Ready**: Designed for Pixhawk 2.4.8 hardware with ArduCopter firmware
+- **Safety First**: Pre-flight checks, abort capabilities, RTL failsafe
+
+### Target Applications
+
+- Agricultural field surveys
+- Infrastructure inspection
+- Search and rescue operations
+- Environmental monitoring
+- Photogrammetry and mapping
+
+---
+
+## 🚀 Quick Start
+
+### 1. Prerequisites
+```bash
+# Ubuntu 24.04 / 22.04 / 20.04
+sudo apt update && sudo apt install -y python3 python3-pip python3-venv git
 ```
-1. Pre-flight checks (GPS, battery, armable, home location)
-2. Auto-start countdown (3 seconds)
-3. Arm & takeoff to 10 meters (GUIDED mode)
-4. Switch to AUTO mode
-5. Navigate to Waypoint 1 → Hover 5 seconds
-6. Navigate to Waypoint 2 → Hover 5 seconds  
-7. Navigate to Waypoint 3 → Hover 5 seconds
-8. Return to Launch (RTL mode)
-9. Land and disarm automatically
+
+### 2. Clone and Setup
+```bash
+git clone <your-repo-url> ardupilot_anav
+cd ardupilot_anav
+
+# Create and activate virtual environment
+python3 -m venv .venv
+source .venv/bin/activate
+
+# Install dependencies
+pip install -r requirements.txt
 ```
 
-**Type `abort` at any time to safely stop the mission and return home.**
+### 3. Install ArduPilot SITL
+```bash
+cd ~
+git clone https://github.com/ArduPilot/ardupilot.git
+cd ardupilot
+git submodule update --init --recursive
+Tools/environment_install/install-prereqs-ubuntu.sh -y
+. ~/.profile
+cd ~/ardupilot_anav
+```
+
+### 4. Run Mission (Automated - Recommended)
+
+**Option A: Single Script (One Terminal)**
+
+*Note: This may not work in all environments due to background process handling*
+
+```bash
+./run_mission.sh
+```
+
+**Option B: Two Scripts (More Reliable - Recommended)**
+
+**Terminal 1: Start SITL**
+```bash
+./start_sitl.sh
+# For KML mission, pass first waypoint as location:
+# ./start_sitl.sh 17.382500,78.486500,0,0
+```
+
+**Terminal 2: Run Mission** 
+```bash
+./start_mission.sh
+```
+
+The scripts will:
+1. ✅ Prompt for mission mode (static or KML)
+2. 📁 Prompt for KML file path (if KML mode)
+3. 📐 Prompt for flight altitude
+4. 🎯 Execute autonomous mission
+
+**Example interaction:**
+```
+Select mode [1 or 2]: 2
+Enter KML file path: kml_parsing/NIDAR_Path_Planning/mission_area_aoi_2.kml
+Enter flight altitude in meters [default: 15.24]: 20
+```
+
+### 5. Manual Mode (Advanced)
+
+If you prefer manual control:
+
+**Terminal 1: Start ArduPilot SITL**
+```bash
+cd ~/ardupilot
+Tools/autotest/sim_vehicle.py -v ArduCopter --console --map --out=udp:127.0.0.1:14551
+```
+
+**Terminal 2: Run Mission**
+```bash
+cd ~/ardupilot_anav
+source .venv/bin/activate
+
+# For static waypoints
+python3 mission_control.py
+
+# For KML mission
+export MISSION_SOURCE=kml
+export KML_FILE=missions/aoi.kml
+export KML_ALTITUDE=15.24
+python3 mission_control.py
+```
+
+### 6. View SITL Console (If Needed)
+```bash
+./view_sitl.sh
+```
+Shows real-time SITL console output for debugging.
+
+### 7. Mission Control Interface
+
+During mission execution, you have access to an interactive command interface:
+
+```
+🚁 MISSION CONTROL INTERFACE
+============================================================
+Commands:
+  'abort'     - Return to launch (RTL)
+  'land'      - Emergency land at current location
+  'status'    - Show current mission status
+  'quit'      - Exit mission control
+============================================================
+Type your command:
+```
+
+**Safety Features:**
+- 🔋 **Battery Monitoring**: Automatic RTL when battery ≤ 15%, warning at ≤ 25%
+- 🚨 **Abort Commands**: 
+  - `abort` = Return to launch
+  - `land` = Emergency land at current position
+- 📊 **Status Monitoring**: Real-time battery, altitude, and position updates
+- 🛡️ **Failsafe Integration**: Works with ArduPilot's built-in failsafes
+
+### Environment Variables Reference
+| Variable | Values | Default | Description |
+|----------|--------|---------|-------------|
+| `MISSION_SOURCE` | `static`, `kml` | `static` | Waypoint source mode |
+| `KML_FILE` | Path to .kml file | `missions/aoi.kml` | Survey area boundary |
+| `KML_ALTITUDE` | Meters (float) | `15.24` | Flight altitude AGL |
 
 ---
 
 ## 🏗️ System Architecture
 
-### Project Structure
 ```
-ardupilot_anav/
-├── mission_control.py          # Main orchestrator (entry point)
-├── requirements.txt            # Python dependencies
-├── mission/
-│   ├── mission_data.py        # Waypoint definitions (EDIT COORDINATES HERE)
-│   └── waypoint_mission.py    # Mission upload & AUTO mode control
-├── safety/
-│   ├── preflight.py           # Pre-flight validation checks
-│   └── abort.py               # RTL and emergency procedures
-└── utils/
-    ├── connection.py          # DroneKit vehicle connection
-    └── logger.py              # Color-coded console logging
+┌─────────────────────────────────────────────────────────────────────┐
+│                        MISSION PLANNING LAYER                       │
+├─────────────────────────────────────────────────────────────────────┤
+│                                                                     │
+│  ┌──────────────┐     ┌─────────────────────────────────────┐     │
+│  │   KML File   │────▶│  NIDAR Path Planning Module         │     │
+│  │  (AOI Poly)  │     │  ├─ Extract boundary coordinates    │     │
+│  └──────────────┘     │  ├─ Generate lawn-mower pattern     │     │
+│                       │  ├─ Calculate optimal swath width   │     │
+│                       │  └─ Output ordered GPS waypoints    │     │
+│                       └──────────────┬──────────────────────┘     │
+│                                      │                             │
+│                                      ▼                             │
+│                       ┌──────────────────────────────────────┐    │
+│                       │   Mission Data (mission_data.py)     │    │
+│                       │   ├─ Load waypoints (KML or static) │    │
+│                       │   └─ LocationGlobalRelative format  │    │
+│                       └──────────────┬───────────────────────┘    │
+└────────────────────────────────────────┼───────────────────────────┘
+                                         │
+┌────────────────────────────────────────┼───────────────────────────┐
+│                    MISSION EXECUTION LAYER                          │
+├────────────────────────────────────────┴───────────────────────────┤
+│                                                                     │
+│  ┌──────────────────────────────────────────────────────────┐     │
+│  │  mission_control.py (Main Orchestrator)                  │     │
+│  │  ├─ Preflight checks (GPS, battery, armable)            │     │
+│  │  ├─ User confirmation (3-second countdown)              │     │
+│  │  ├─ Arm & takeoff (GUIDED mode)                         │     │
+│  │  ├─ Upload mission (MAV_CMD_NAV_WAYPOINT)               │     │
+│  │  ├─ Switch to AUTO mode                                  │     │
+│  │  ├─ Monitor progress                                     │     │
+│  │  ├─ Handle abort/RTL commands                            │     │
+│  │  └─ Return to launch & land                              │     │
+│  └────────────────┬─────────────────────────────────────────┘     │
+│                   │                                                 │
+│                   ▼                                                 │
+│  ┌──────────────────────────────────────────────────────────┐     │
+│  │  DroneKit / MAVLink Communication Layer                  │     │
+│  │  ├─ vehicle.commands.upload()                            │     │
+│  │  ├─ vehicle.mode = VehicleMode("AUTO")                   │     │
+│  │  └─ UDP/TCP connection to ArduPilot                      │     │
+│  └────────────────┬─────────────────────────────────────────┘     │
+└────────────────────────────────────────┼───────────────────────────┘
+                                         │
+┌────────────────────────────────────────┼───────────────────────────┐
+│                    AUTOPILOT / VEHICLE LAYER                        │
+├────────────────────────────────────────┴───────────────────────────┤
+│                                                                     │
+│  ┌──────────────────────────────────────────────────────────┐     │
+│  │  ArduPilot SITL / Real Pixhawk 2.4.8                     │     │
+│  │  ├─ EKF3 (Extended Kalman Filter)                        │     │
+│  │  ├─ Flight mode state machine                            │     │
+│  │  ├─ Waypoint navigation (AUTO mode)                      │     │
+│  │  ├─ Position control & stabilization                     │     │
+│  │  ├─ Failsafe handling (GPS loss, battery low, RC loss)  │     │
+│  │  └─ Motor control & sensor fusion                        │     │
+│  └──────────────────────────────────────────────────────────┘     │
+│                                                                     │
+└─────────────────────────────────────────────────────────────────────┘
+
 ```
 
-### Component Responsibilities
+### Data Flow
 
-#### **mission_control.py** (Main Entry Point)
-- Orchestrates entire mission sequence
-- Manages connection to vehicle (SITL or real Pixhawk)
-- Executes pre-flight checks
-- Handles arm, takeoff, and mode transitions
-- Runs abort listener in separate thread
-- Monitors mission progress
-
-#### **mission/mission_data.py** (Waypoint Configuration)
-- Defines mission waypoints using `LocationGlobalRelative`
-- ArduPilot coordinate system: (latitude, longitude, altitude_above_home)
-- **Edit this file to customize your mission waypoints**
-- Default: 3 waypoints in triangle pattern for SITL
-
-#### **mission/waypoint_mission.py** (Mission Execution)
-- Uploads mission to ArduCopter using `MAV_CMD_NAV_WAYPOINT`
-- Sets 5-second hover time at each waypoint (param1=5)
-- Switches vehicle to AUTO mode for autonomous navigation
-- Monitors waypoint progress
-- Uses ArduPilot native mission protocol (not setpoint streaming)
-
-#### **safety/preflight.py** (Pre-Flight Validation)
-- GPS lock check (minimum satellites, 3D fix)
-- Vehicle armable check
-- Battery level verification (minimum 50%)
-- Home location set confirmation (60-second timeout for SITL)
-- All checks must pass before mission starts
-
-#### **safety/abort.py** (Emergency Procedures)
-- `return_to_launch()`: Switch to RTL mode, navigate home, land
-- `emergency_land()`: Immediate descent at current location
-- `monitor_landing()`: Track altitude until touchdown
-
-#### **utils/connection.py** (Vehicle Connection)
-- Connects to vehicle via MAVLink (UDP, TCP, serial)
-- Default SITL: `udp:127.0.0.1:14550`
-- Real Pixhawk: `/dev/ttyACM0` or `/dev/ttyUSB0`
-- Handles connection timeouts and errors
-
-#### **utils/logger.py** (Logging System)
-- Color-coded console output (INFO, WARNING, ERROR, SUCCESS, STATE)
-- Timestamped messages
-- Clean, readable mission status updates
+1. **KML Input** → NIDAR module extracts polygon boundary
+2. **Path Generation** → Lawn-mower coverage pattern with curved turns
+3. **Waypoint List** → Ordered GPS coordinates (lat, lon, alt)
+4. **Mission Upload** → Converted to MAV_CMD_NAV_WAYPOINT commands
+5. **AUTO Execution** → ArduPilot navigates waypoints sequentially
+6. **Completion** → Automatic RTL and landing
 
 ---
 
-## 📦 Installation & Setup
+## 🔄 How It Works
 
-### 1. Prerequisites
+### 1. Mission Planning (Offline)
+
+```
+Google Earth → Draw Polygon → Export as KML → Place in missions/ folder
+```
+
+### 2. Path Generation (Automatic)
+
+The NIDAR module:
+- Extracts boundary coordinates from KML
+- Calculates optimal swath width based on altitude and camera FOV
+- Generates lawn-mower pattern with curved turns for smooth flight
+- Outputs ordered waypoint list preserving coverage sequence
+
+### 3. Mission Execution (Runtime)
+
+```python
+# Simplified flow
+waypoints = get_waypoints_from_kml("missions/aoi.kml")
+vehicle.commands.upload(convert_to_mavlink(waypoints))
+vehicle.mode = "AUTO"
+# ArduPilot handles the rest!
+```
+
+---
+
+## ⚖️ ArduPilot vs PX4: Key Differences
+
+| Aspect | PX4 + ROS2 Offboard | ArduPilot Mission Mode |
+|--------|---------------------|------------------------|
+| **Control Method** | Continuous setpoint streaming | Upload mission once |
+| **Communication** | MAVROS / DDS | Direct MAVLink |
+| **Complexity** | High (ROS2 nodes, transformations) | Low (simple Python) |
+| **Reliability** | Depends on ROS2 pipeline | Self-contained in autopilot |
+| **Failsafe** | Manual handling required | Built-in RTL, LAND |
+| **CPU Overhead** | Companion computer required | Autopilot-only |
+| **Waypoint Limit** | Limited by streaming rate | Hundreds supported |
+| **Mode** | OFFBOARD | AUTO |
+
+**Why ArduPilot Mission Mode?**
+- Simpler architecture (no middleware)
+- More reliable (autopilot-native execution)
+- Lower latency (no ROS2 message pipeline)
+- Better failsafe integration
+- Easier to deploy on real hardware
+
+---
+
+## 📦 Installation
+
+### Prerequisites
 
 **System Requirements:**
-- Ubuntu 20.04+ (or similar Linux)
+- Ubuntu 24.04 (recommended) or 20.04+
 - Python 3.8+
 - Git
 
-**Install ArduPilot SITL:**
+### Step 1: Install ArduPilot SITL
+
 ```bash
 cd ~
 git clone https://github.com/ArduPilot/ardupilot.git
@@ -128,558 +338,661 @@ Reload:
 source ~/.bashrc
 ```
 
-**Install QGroundControl (Optional but Recommended):**
+### Step 2: Install QGroundControl (Optional)
+
 ```bash
 cd ~/Downloads
 wget https://d176tv9ibo4jno.cloudfront.net/latest/QGroundControl.AppImage
 chmod +x QGroundControl.AppImage
 ```
 
-### 2. Project Setup
+### Step 3: Clone This Project
 
-**Clone or navigate to project:**
 ```bash
-cd ~/ardupilot_anav
+cd ~
+git clone <your-repo-url> ardupilot_anav
+cd ardupilot_anav
 ```
 
-**Create Python virtual environment:**
-```bash
-python3 -m venv venv
-source venv/bin/activate
-```
+### Step 4: Install Python Dependencies
 
-**Install Python dependencies:**
 ```bash
+python3 -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
 **Dependencies installed:**
-- `dronekit` (from GitHub master - Python 3.12 compatible)
-- `pymavlink` (MAVLink protocol library)
-- `future` (Python 2/3 compatibility)
+- DroneKit (from GitHub master - Python 3.12 compatible)
+- pymavlink (MAVLink protocol)
+- lxml (KML parsing)
+- shapely (geometric operations)
+- numpy (numerical computations)
 
 ---
 
-## 🚀 How to Run the Mission
+## 📂 Project Structure
 
-### SITL Simulation (3 Terminals)
-
-#### **Terminal 1: Start ArduPilot SITL with Multiple Outputs**
-```bash
-cd ~/ardupilot
-Tools/autotest/sim_vehicle.py -v ArduCopter --console --map --out=udp:127.0.0.1:14551
+```
+ardupilot_anav/
+├── README.md                          # Comprehensive documentation
+├── requirements.txt                   # Python dependencies
+├── mission_control.py                 # Main entry point
+├── run_mission.sh                     # 🚀 Automated launcher script
+├── view_sitl.sh                       # 👁️ SITL console viewer
+├── .gitignore                         # Git ignore rules
+│
+├── .venv/                             # Python virtual environment
+│
+├── mission/                           # Mission planning & execution
+│   ├── mission_data.py               # Waypoint source (static or KML)
+│   ├── waypoint_mission.py           # Mission upload & AUTO mode
+│   └── kml_loader.py                 # KML integration module
+│
+├── safety/                            # Safety systems
+│   ├── preflight.py                  # Pre-flight checks
+│   └── abort.py                      # Emergency procedures
+│
+├── utils/                             # Helper modules
+│   ├── connection.py                 # Vehicle connection
+│   └── logger.py                     # Colored console logging
+│
+├── kml_parsing/                       # NIDAR Path Planning (submodule)
+│   └── NIDAR_Path_Planning/
+│       ├── main.py                   # Standalone path generator
+│       ├── mover.py                  # Coverage path algorithm
+│       ├── GPS_to_XY.py              # Coordinate transformations
+│       └── calSwath_SP.py            # Swath width calculator
+│
+├── missions/                          # User KML survey areas
+│   └── aoi.kml                       # Example survey area
+│
+└── examples/                          # Reference examples
+    ├── example_survey_area.kml       # Sample KML file
+    └── generate_waypoints.py         # Test waypoint generation
 ```
 
-**This is the official ArduPilot method with multiple outputs:**
-- Port **14550**: QGroundControl (default)
-- Port **14551**: DroneKit mission control
+### Module Descriptions
 
-**Wait for GPS lock** (~30-60 seconds). Look for:
+**mission_control.py**
+- Main orchestrator
+- Connects to vehicle
+- Runs pre-flight checks
+- Executes mission sequence
+- Handles abort/RTL commands
+
+**mission/mission_data.py**
+- **Central waypoint source**
+- Supports two modes:
+  - `MISSION_SOURCE=static`: Hardcoded waypoints (testing)
+  - `MISSION_SOURCE=kml`: Load from KML file (production)
+- Environment variable controlled
+
+**mission/kml_loader.py** (NEW)
+- Integrates NIDAR path planning module
+- Loads KML files
+- Converts waypoints to DroneKit format
+- Preserves coverage path order
+
+**mission/waypoint_mission.py**
+- Uploads waypoints as MAVLink commands
+- Switches to AUTO mode
+- Monitors mission progress
+
+**safety/preflight.py**
+- Checks GPS fix (≥3D)
+- Verifies vehicle armable
+- Validates battery voltage
+- Confirms home location set
+
+**safety/abort.py**
+- Emergency LAND at current position
+- RTL (Return to Launch)
+- Forced disarm (if needed)
+
+**kml_parsing/NIDAR_Path_Planning/**
+- Existing coverage path planning module
+- **Do not modify this folder**
+- Used as a library by kml_loader.py
+
+---
+
+## 🚀 Running the System
+
+### Terminal Setup (3 Terminals)
+
+#### Terminal 1: Start ArduPilot SITL
+
+```bash
+cd ~/ardupilot
+Tools/autotest/sim_vehicle.py -v ArduCopter \
+  --console --map \
+  --out=udp:127.0.0.1:14551 \
+  --location=-35.3632607,149.1652351,584,0
+```
+
+**Location Explained:**
+- Latitude: -35.3632607
+- Longitude: 149.1652351
+- Altitude MSL: 584m
+- Heading: 0°
+
+**For KML missions:** Set `--location` near your AOI centroid.
+
+**Wait for GPS lock** (~30 seconds):
 ```
 AP: EKF3 IMU0 origin set
 AP: EKF3 IMU1 origin set
 ```
 
-#### **Terminal 2: Launch QGroundControl (Optional)**
+#### Terminal 2: Launch QGroundControl (Optional)
+
 ```bash
 ~/Downloads/QGroundControl.AppImage
 ```
 
-QGroundControl will:
-- Auto-connect to SITL on UDP port 14550
-- Display live map with flight path
-- Show telemetry: altitude, speed, battery, GPS
-- Visualize waypoint markers and mission progress
+QGC auto-connects to UDP 14550.
 
-#### **Terminal 3: Run Mission Control**
+#### Terminal 3: Run Mission
+
+**For Static Waypoints (Testing):**
 ```bash
 cd ~/ardupilot_anav
-source venv/bin/activate
-python3 mission_control.py --connect udp:127.0.0.1:14551
+source .venv/bin/activate
+python3 mission_control.py
 ```
 
-**Note:** DroneKit connects to port **14551** (separate from QGC on 14550)
-
-**Mission will auto-start after 3-second countdown!**
-
-To abort mission at any time:
-```
-abort
+**For KML-Based Mission (Production):**
+```bash
+cd ~/ardupilot_anav
+source .venv/bin/activate
+export MISSION_SOURCE=kml
+export KML_FILE=missions/aoi.kml
+export KML_ALTITUDE=15.24
+python3 mission_control.py
 ```
 
 ---
 
-## 🗺️ Waypoint Coordinate System
+## 🗺️ Mission Configuration
 
-### ArduPilot Coordinate Format
+### Option 1: Static Waypoints (Testing)
 
-**Uses `LocationGlobalRelative`:**
-```python
-LocationGlobalRelative(latitude, longitude, altitude)
-```
-
-- **Latitude**: Decimal degrees (North positive, South negative)
-- **Longitude**: Decimal degrees (East positive, West negative)  
-- **Altitude**: Meters **above home location** (not above sea level)
-
-This is ArduPilot's standard coordinate system for waypoint missions.
-
-### Default SITL Waypoints
-
-Located in `mission/mission_data.py`:
+Edit [mission/mission_data.py](mission/mission_data.py):
 
 ```python
 waypoints = [
-    # Waypoint 1: Start
     LocationGlobalRelative(-35.3632607, 149.1652351, 10.0),
-    
-    # Waypoint 2: ~30m East
-    LocationGlobalRelative(-35.3632607, 149.1655351, 10.0),
-    
-    # Waypoint 3: ~30m South from WP2
-    LocationGlobalRelative(-35.3635107, 149.1655351, 10.0),
+    LocationGlobalRelative(-35.3633757, 149.1654851, 10.0),
+    # Add more waypoints...
 ]
 ```
 
-**Coordinates are for ArduPilot SITL default location** (Canberra, Australia).
+### Option 2: KML-Based Mission (Production)
 
-### Customizing Waypoints for Real Flights
+**Step 1: Create KML in Google Earth**
 
-1. Open `mission/mission_data.py`
-2. Replace coordinates with your GPS locations
-3. Keep altitude relative to home (e.g., 10.0 = 10 meters above takeoff point)
-4. Ensure adequate spacing between waypoints (minimum 10 meters recommended)
+1. Open Google Earth
+2. Use polygon tool to draw your survey area
+3. Right-click → "Save Place As..."
+4. Save as `my_survey.kml`
 
-**Example for custom location:**
+**Step 2: Place KML in missions folder**
+
+```bash
+cp ~/Downloads/my_survey.kml ~/ardupilot_anav/missions/
+```
+
+**Step 3: Set environment variables**
+
+```bash
+export MISSION_SOURCE=kml
+export KML_FILE=missions/my_survey.kml
+export KML_ALTITUDE=20.0  # meters above home
+```
+
+**Step 4: Run mission**
+
+```bash
+python3 mission_control.py
+```
+
+### KML Mission Parameters
+
+- **MISSION_SOURCE**: `static` or `kml`
+- **KML_FILE**: Path to KML file (relative to project root)
+- **KML_ALTITUDE**: Flight altitude in meters (above home position)
+
+### Coverage Path Configuration
+
+The NIDAR module automatically calculates:
+- **Swath Width**: Based on altitude and camera FOV (57° default)
+- **Overlap**: 25% between passes
+- **Turn Style**: Curved turns for smooth flight
+
+To modify FOV or overlap, edit `kml_parsing/NIDAR_Path_Planning/mover.py`:
+
 ```python
-waypoints = [
-    LocationGlobalRelative(37.7749, -122.4194, 15.0),  # San Francisco
-    LocationGlobalRelative(37.7750, -122.4194, 15.0),  # 11m North
-    LocationGlobalRelative(37.7750, -122.4184, 15.0),  # 76m East
-]
+_, pass_spacing = calculate_pass_spacing(
+    altitude_m=altitude_m,
+    fov_deg=57,        # Change camera FOV here
+    overlap=0.25        # Change overlap percentage
+)
 ```
-
-**Tip:** Use Google Maps to get coordinates:
-1. Right-click location → "What's here?"
-2. Copy lat/lon (e.g., `37.7749, -122.4194`)
-3. Paste into `LocationGlobalRelative(lat, lon, altitude)`
 
 ---
 
-## 🎮 Mission Control Interface
+## 📐 Coordinate Systems
 
-### Console Output Example
+### Global Coordinates (WGS84)
+
+All waypoints use **WGS84 decimal degrees**:
+- **Latitude**: -90° to +90° (South to North)
+- **Longitude**: -180° to +180° (West to East)
+
+### Altitude Reference
+
+**ArduPilot uses two altitude modes:**
+
+1. **Global (MSL)**: Meters above mean sea level
+2. **Relative**: Meters above home position
+
+**This project uses RELATIVE altitude exclusively:**
+```python
+LocationGlobalRelative(lat, lon, altitude_above_home)
+```
+
+**MAVLink Frame:**
+```
+MAV_FRAME_GLOBAL_RELATIVE_ALT
+```
+
+### Conversion Guide
+
+| Approximate Distance | Latitude Change | Longitude Change (at equator) |
+|---------------------|-----------------|-------------------------------|
+| 1 meter | 0.000009° | 0.000009° |
+| 10 meters | 0.00009° | 0.00009° |
+| 100 meters | 0.0009° | 0.0009° |
+| 1 kilometer | 0.009° | 0.009° |
+
+**Note:** Longitude degrees represent smaller ground distances at higher latitudes.
+
+---
+
+## ⏱️ Mission Execution Timeline
+
+### Phase 1: Startup & Connection (5-10 seconds)
 
 ```
-============================================================
-AUTONOMOUS DRONE NAVIGATION SYSTEM
-============================================================
+[INFO] Connecting to vehicle on: udp:127.0.0.1:14551
+[SUCCESS] Connected to vehicle
+[INFO] Autopilot Firmware Version: APM:Copter-4.5.0
+```
 
-[12:34:56] INFO: ArduPilot + DroneKit Mission Control
-[12:34:56] INFO: Connection: udp:127.0.0.1:14550
-[12:34:56] INFO: Type 'abort' at any time to stop the mission
+### Phase 2: Pre-Flight Checks (5-60 seconds)
 
-============================================================
+```
+════════════════════════════════════════
 PRE-FLIGHT CHECKS
-============================================================
-[12:34:58] INFO: Checking GPS lock...
-[12:34:59] SUCCESS: ✓ GPS lock acquired (14 satellites, 3D fix)
-[12:35:00] SUCCESS: ✓ Vehicle is armable
-[12:35:00] SUCCESS: ✓ Battery level OK: 100%
-[12:35:01] SUCCESS: ✓ Home location set
-[12:35:01] SUCCESS: ✓ All pre-flight checks PASSED
-
-============================================================
-MISSION UPLOAD
-============================================================
-[12:35:02] INFO: Mission: 3 waypoints at 10.0m altitude
-[12:35:02] INFO: Uploading mission with 3 waypoints...
-[12:35:02] INFO:   WP1: (-35.363261, 149.165235, 10.0m) [hover 5s]
-[12:35:02] INFO:   WP2: (-35.363261, 149.165535, 10.0m) [hover 5s]
-[12:35:03] INFO:   WP3: (-35.363511, 149.165535, 10.0m) [hover 5s]
-[12:35:03] SUCCESS: Mission uploaded: 3 waypoints
-
-============================================================
-AUTO-START SEQUENCE
-============================================================
-[12:35:04] INFO: Mission ready - starting in 3 seconds...
-[12:35:04] INFO: Takeoff altitude: 10.0m
-[12:35:04] INFO: Waypoints: 3 (5-second hover at each)
-[12:35:04] INFO: Starting in 3...
-[12:35:05] INFO: Starting in 2...
-[12:35:06] INFO: Starting in 1...
-
-[12:35:07] INFO: Setting GUIDED mode...
-[12:35:08] SUCCESS: GUIDED mode set
-[12:35:08] INFO: Arming motors...
-[12:35:10] SUCCESS: Vehicle armed
-[12:35:10] STATE: Taking off to 10.0m...
-[12:35:12] INFO: Altitude: 2.3m / 10.0m
-[12:35:14] INFO: Altitude: 5.8m / 10.0m
-[12:35:16] INFO: Altitude: 9.1m / 10.0m
-[12:35:17] SUCCESS: Reached target altitude: 9.6m
-
-============================================================
-AUTONOMOUS NAVIGATION
-============================================================
-[12:35:18] INFO: Switching to AUTO mode for waypoint navigation
-[12:35:19] SUCCESS: AUTO mode activated
-[12:35:22] STATE: Waypoint 1/3 | Alt: 10.1m | Speed: 3.2m/s
-[12:35:35] STATE: Waypoint 2/3 | Alt: 10.0m | Speed: 3.1m/s
-[12:35:48] STATE: Waypoint 3/3 | Alt: 9.9m | Speed: 3.3m/s
-[12:36:01] SUCCESS: All waypoints reached!
-
-============================================================
-MISSION COMPLETE - RETURNING HOME
-============================================================
-[12:36:02] INFO: Switching to RTL mode
-[12:36:03] SUCCESS: RTL mode activated - returning to launch
-[12:36:05] INFO: Altitude: 9.8m | Distance to home: 42.3m
-[12:36:10] INFO: Altitude: 8.1m | Distance to home: 18.5m
-[12:36:15] INFO: Altitude: 3.2m | Distance to home: 2.1m
-[12:36:18] SUCCESS: Landed - altitude: 0.1m
-[12:36:19] SUCCESS: Vehicle disarmed
-
-[12:36:20] SUCCESS: ✅ Mission completed successfully!
+════════════════════════════════════════
+[INFO] Checking GPS fix...
+[SUCCESS] GPS OK: 10 satellites, fix type 6
+[INFO] Waiting for vehicle to be armable...
+[SUCCESS] Vehicle is armable
+[INFO] Checking battery status...
+[SUCCESS] Battery OK: 12.6V, 86%
+[INFO] Waiting for home location...
+[SUCCESS] Home location set: (-35.363262, 149.165237, 584.08m)
+[SUCCESS] All pre-flight checks passed
 ```
 
-### QGroundControl Display
+### Phase 3: Mission Upload (1-2 seconds)
 
-**Telemetry Panel:**
-- GPS: Satellites, HDOP, 3D fix status
-- Altitude: Relative, Absolute, Ground speed
-- Battery: Voltage, current, remaining %
-- Mode: GUIDED → AUTO → RTL → LAND
+```
+════════════════════════════════════════
+MISSION UPLOAD
+════════════════════════════════════════
+[INFO] Mission: 45 waypoints (coverage path) at ~15.2m altitude
+[INFO] Uploading mission with 45 waypoints...
+  WP1: (17.382500, 78.486500, 15.24m) [hover 5s]
+  WP2: (17.382520, 78.486780, 15.24m) [hover 5s]
+  ...
+[SUCCESS] Mission uploaded: 45 waypoints
+```
 
-**Map View:**
-- Home position marker (launch point)
-- Waypoint markers (WP1, WP2, WP3)
-- Flight path line (real-time)
-- Current vehicle position
-- Distance/bearing to next waypoint
+### Phase 4: Auto-Start Countdown (3 seconds)
+
+```
+════════════════════════════════════════
+AUTO-START SEQUENCE
+════════════════════════════════════════
+[INFO] Mission ready - starting in 3 seconds...
+[INFO] Takeoff altitude: 15.2m
+[INFO] Waypoints: 45 (5-second hover at each)
+[INFO] Starting in 3...
+[INFO] Starting in 2...
+[INFO] Starting in 1...
+```
+
+### Phase 5: Arm & Takeoff (10-30 seconds)
+
+```
+════════════════════════════════════════
+ARMING AND TAKEOFF
+════════════════════════════════════════
+[INFO] Setting GUIDED mode...
+[SUCCESS] GUIDED mode set
+[INFO] Arming motors...
+[SUCCESS] Vehicle armed
+[STATE] Taking off to 15.2m...
+[INFO] Altitude: 1.2m / 15.2m
+[INFO] Altitude: 5.8m / 15.2m
+[INFO] Altitude: 12.4m / 15.2m
+[SUCCESS] Reached target altitude: 15.1m
+```
+
+### Phase 6: Autonomous Navigation (Duration varies)
+
+```
+════════════════════════════════════════
+AUTONOMOUS NAVIGATION
+════════════════════════════════════════
+[STATE] Waypoint 1/45 | Alt: 15.2m | Speed: 3.5m/s
+[STATE] Waypoint 5/45 | Alt: 15.3m | Speed: 4.2m/s
+[STATE] Waypoint 15/45 | Alt: 15.1m | Speed: 3.8m/s
+...
+[SUCCESS] Mission complete - all waypoints reached
+```
+
+### Phase 7: Return to Launch (30-60 seconds)
+
+```
+════════════════════════════════════════
+MISSION COMPLETE - RETURNING HOME
+════════════════════════════════════════
+[WARNING] Initiating Return to Launch
+[STATE] RTL mode activated - returning to home position
+[INFO] Distance to home: 120m
+[INFO] Distance to home: 45m
+[INFO] Distance to home: 12m
+[STATE] Descending at home location...
+[STATE] LAND mode activated - descending at current position
+[SUCCESS] Landed safely - motors disarmed
+[SUCCESS] Mission completed successfully!
+```
+
+**Total Mission Time Example:**
+- 45 waypoints × (5s hover + 8s flight) = ~10 minutes
+- + 2 minutes RTL and landing
+- **Total: ~12 minutes**
 
 ---
 
-## 🆘 Emergency Abort
+## 🛡️ Safety Features
 
-### Software Abort (Mission Control)
+### Abort Command (Emergency Land)
 
-**Type in Terminal 3:**
+**Trigger:** Type `abort` in mission terminal at any time
+
+**Behavior:**
+1. Immediately capture abort flag
+2. Switch to LAND mode
+3. Descend at current position
+4. Disarm after landing
+
+**Use case:** Obstacle detected, weather change, equipment malfunction
+
+```bash
+[WARNING] ⚠️  ABORT COMMAND RECEIVED!
+[WARNING] EMERGENCY ABORT - Switching to LAND mode
+[STATE] LAND mode activated - descending at current position
 ```
-abort
-```
 
-**What happens:**
-1. Abort flag set immediately
-2. Mission stops at current location
-3. Vehicle switches to RTL mode
-4. Navigates back to launch point
-5. Automatic landing
-6. Safe disarm
+### Return to Launch (RTL)
 
-**Abort can be triggered:**
-- During countdown (before arm)
-- During takeoff
-- During waypoint navigation
-- At any point in the mission
+**Automatic RTL triggers:**
+- Mission completion (normal)
+- RC signal loss (failsafe)
+- Battery low (configurable threshold)
 
-### Hardware Abort (RC Transmitter)
+**Manual RTL:**
+- Not exposed in current CLI (can be added)
+- Available via QGroundControl
 
-If using real Pixhawk with RC transmitter:
-1. Switch to **STABILIZE** or **LOITER** mode
-2. Take manual control
-3. Land manually or use RTL switch
+**Behavior:**
+1. Climb to RTL_ALT (default 15m)
+2. Fly direct to home position
+3. Descend and land
+4. Auto-disarm
 
-### Critical Emergency
+### Pre-Flight Checks
 
-**RC Kill Switch:** Immediately disarms motors (use only in emergency - drone will drop!)
+**Mandatory checks before arming:**
+- ✅ GPS fix ≥ 3D (6+ satellites recommended)
+- ✅ Vehicle is armable
+- ✅ Battery voltage > 11.0V
+- ✅ Home location set
+- ✅ EKF variance acceptable
+
+**Check timeout:** 60 seconds for GPS lock
+
+### Failsafe Integration
+
+ArduPilot provides built-in failsafes:
+- **GPS Loss**: RTL or LAND (configurable)
+- **RC Loss**: RTL after timeout
+- **Battery Low**: RTL at 10.5V (configurable)
+- **GCS Loss**: Continue mission or RTL
+- **EKF Failure**: LAND immediately
+
+**Configure in ArduPilot parameters via QGC.**
 
 ---
 
 ## 🔧 Real Hardware Deployment
 
-### Pixhawk Configuration
+### Target Hardware
 
-1. **Flash ArduCopter Firmware:**
-   - Use Mission Planner or QGroundControl
-   - Select correct board: Pixhawk 2.4.8
-   - Flash latest stable ArduCopter
+- **Flight Controller**: Pixhawk 2.4.8
+- **Firmware**: ArduCopter 4.3.0+
+- **GPS**: NEO-M8N or better
+- **Battery**: 4S LiPo (14.8V)
+- **Frame**: 450-550mm quadcopter
 
-2. **Calibrate Sensors:**
-   - Compass calibration (mandatory)
-   - Accelerometer calibration
-   - Radio calibration (RC transmitter)
-   - ESC calibration
+### Step 1: Flash ArduCopter Firmware
 
-3. **Configure Parameters:**
-   - Frame type (Quad X, Quad +, etc.)
-   - Battery failsafe thresholds
-   - Geofence (altitude/distance limits)
-   - RTL altitude
+Using Mission Planner or QGroundControl:
+1. Connect Pixhawk via USB
+2. Flash latest stable ArduCopter
+3. Perform radio calibration
+4. Calibrate accelerometer, compass, ESCs
+5. Configure failsafe actions
 
-### Connection String
+### Step 2: Verify Sensors
 
-**Change in `mission_control.py`:**
-
-For USB connection:
-```python
-controller = MissionController('/dev/ttyACM0')
+```bash
+# In Mission Planner/QGC
+- GPS: Green (3D fix, 10+ sats)
+- EKF: Green (good variance)
+- Battery: Correct voltage reading
+- RC: All channels responding
 ```
 
-For telemetry radio (e.g., 3DR Radio):
+### Step 3: Update Connection String
+
+Edit [mission_control.py](mission_control.py) or use command-line arg:
+
 ```python
-controller = MissionController('/dev/ttyUSB0')
+# SITL (simulation)
+connection_string = 'udp:127.0.0.1:14551'
+
+# Real hardware (Pixhawk via USB)
+connection_string = '/dev/ttyACM0'
+
+# Real hardware (Pixhawk via telemetry)
+connection_string = '/dev/ttyUSB0'  # or COM4 on Windows
+
+# WiFi telemetry
+connection_string = 'udp:192.168.1.100:14550'
 ```
 
-Or run with argument:
+**Command-line override:**
 ```bash
 python3 mission_control.py --connect /dev/ttyACM0
 ```
 
-### Safety Checklist
+### Step 4: Update Mission Waypoints
 
-- [ ] All sensors calibrated
-- [ ] GPS has 3D fix (minimum 10 satellites)
-- [ ] Battery fully charged
-- [ ] Propellers correctly installed (check rotation)
-- [ ] Flight area clear of obstacles
-- [ ] RC transmitter ready for manual takeover
-- [ ] Waypoints verified (realistic coordinates)
-- [ ] Geofence configured
-- [ ] Emergency procedures reviewed
+**For real survey:**
+1. Fly manually to survey area
+2. Note GPS coordinates (or use phone/Google Maps)
+3. Create KML polygon in Google Earth
+4. Place KML in `missions/` folder
+5. Set `--location` in SITL to match (for simulation testing)
 
-### First Flight Procedure
+### Step 5: Ground Testing
 
-1. **Ground Test:** Connect laptop, verify telemetry, test arm/disarm
-2. **Manual Test Flight:** Fly in STABILIZE/LOITER mode first
-3. **Guided Takeoff Test:** Use `arm_and_takeoff()` only (no waypoints)
-4. **Single Waypoint Test:** Upload one waypoint, test AUTO mode
-5. **Full Mission:** Run complete 3-waypoint mission
+**Before first flight:**
+1. Props OFF
+2. Run mission script
+3. Verify arm/disarm works
+4. Check all modes transition correctly
+5. Test abort command
 
-**Always have RC transmitter ready to switch to manual mode!**
+### Step 6: First Flight (Hover Test)
+
+1. Create 1-waypoint mission at 5m altitude
+2. Fly in open area with GPS visibility
+3. Verify AUTO mode navigation
+4. Test abort → land
+5. Inspect logs for anomalies
+
+### Step 7: Full Mission
+
+1. Upload real survey mission
+2. Pre-flight briefing with observers
+3. Confirm abort procedures
+4. Monitor in QGroundControl
+5. Download logs after flight
 
 ---
 
-## 🧪 Troubleshooting
+## 🐛 Troubleshooting
 
-### Common Issues
+### Problem: "No module named 'dronekit'"
 
-#### "No heartbeat in last 5 seconds"
-**Cause:** SITL not running or GPS not locked  
 **Solution:**
 ```bash
-cd ~/ardupilot
-Tools/autotest/sim_vehicle.py -v ArduCopter --console --map
-```
-Wait for GPS lock (30-60 seconds)  
-Check for "EKF3 IMU0 origin set" message
-
-#### "Pre-flight checks failed - GPS"
-**Cause:** GPS hasn't locked yet in SITL  
-**Solution:**
-- SITL GPS takes 30-60 seconds to initialize
-- Wait for EKF (Extended Kalman Filter) to set origin
-- Check SITL console for GPS status messages
-
-#### "ModuleNotFoundError: No module named 'dronekit'"
-**Cause:** Virtual environment not activated  
-**Solution:**
-```bash
-cd ~/ardupilot_anav
 source venv/bin/activate
+pip install -r requirements.txt
+```
+
+### Problem: GPS timeout / No fix
+
+**Cause:** SITL takes 30-60s to simulate GPS lock
+
+**Solution:**
+- Wait longer (up to 60s)
+- Check for "EKF3 IMU0 origin set" message
+- Verify `--location` coordinates are valid
+
+### Problem: "Vehicle not armable"
+
+**Cause:** Pre-arm checks failing
+
+**Solution:**
+```bash
+# In MAVProxy console:
+arm throttle
+# Read error message
+# Common issues:
+# - GPS not locked
+# - Compass not calibrated (real hardware)
+# - Battery voltage too low
+# - RC not configured
+```
+
+### Problem: Mission waypoints not uploading
+
+**Cause:** Commands not clearing properly
+
+**Solution:**
+```python
+# In waypoint_mission.py, ensure:
+cmds = self.vehicle.commands
+cmds.clear()
+cmds.upload()  # Force upload
+```
+
+### Problem: KML file not found
+
+**Error:**
+```
+FileNotFoundError: KML file not found: missions/aoi.kml
+```
+
+**Solution:**
+```bash
+# Check file exists
+ls missions/aoi.kml
+
+# Verify path is relative to project root
+cd ~/ardupilot_anav
 python3 mission_control.py
 ```
 
-#### "ModuleNotFoundError: No module named 'pexpect'"
-**Cause:** Running SITL from within venv  
+### Problem: Connection timeout to vehicle
+
+**Cause:** SITL not running or wrong port
+
 **Solution:**
-- SITL requires system Python (not venv)
-- Run `deactivate` before starting SITL
-- Or use: `cd ~/ardupilot && Tools/autotest/sim_vehicle.py -v ArduCopter`
+```bash
+# Verify SITL is running
+ps aux | grep arducopter
 
-#### Mission doesn't start after countdown
-**Cause:** Pre-flight checks failed or abort triggered  
-**Solution:**
-- Check console for error messages
-- Verify all pre-flight checks passed (green checkmarks)
-- Ensure you didn't type "abort" during countdown
+# Check connection string
+python3 mission_control.py --connect udp:127.0.0.1:14551
 
-#### Vehicle doesn't navigate to waypoints
-**Cause:** Mission not uploaded or AUTO mode not activated  
-**Solution:**
-- Check console: "Mission uploaded: 3 waypoints"
-- Verify "AUTO mode activated" message
-- Check QGC: waypoint markers should be visible
-- Ensure waypoints are reasonable distance apart (>10m)
-
----
-
-## 🎓 Code Deep Dive
-
-### Mission Upload Process
-
-**File:** `mission/waypoint_mission.py`
-
-```python
-def upload_mission(self, waypoints):
-    cmds = self.vehicle.commands
-    cmds.clear()
-    
-    for i, waypoint in enumerate(waypoints):
-        cmd = Command(
-            0, 0, 0,
-            mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,  # Altitude relative to home
-            mavutil.mavlink.MAV_CMD_NAV_WAYPOINT,           # Waypoint command
-            0, 0,
-            5, 0, 0, 0,  # param1=5sec hold, param2-4=unused
-            waypoint.lat,
-            waypoint.lon,
-            waypoint.alt
-        )
-        cmds.add(cmd)
-    
-    cmds.upload()
+# For real hardware:
+ls /dev/ttyACM*  # Should show Pixhawk
+python3 mission_control.py --connect /dev/ttyACM0
 ```
 
-**MAV_CMD_NAV_WAYPOINT Parameters:**
-- `param1`: Hold time (seconds) - **5 seconds for inspection/hover**
-- `param2`: Acceptance radius (meters) - 0 = use default
-- `param3`: Pass-through radius - 0 = stop at waypoint
-- `param4`: Yaw angle - 0 = don't change heading
-- `x`: Latitude (decimal degrees)
-- `y`: Longitude (decimal degrees)
-- `z`: Altitude (meters above home)
+### Problem: Coverage path has gaps
 
-### Coordinate System Verification
+**Cause:** Swath width too large or overlap too small
 
-ArduPilot uses **LocationGlobalRelative** which matches the firmware's coordinate system:
-- **MAV_FRAME_GLOBAL_RELATIVE_ALT**: Latitude/longitude in WGS84, altitude relative to home
-- This is the standard for ArduCopter waypoint missions
-- QGroundControl uses the same coordinate system
-- Compatible with Mission Planner and all ArduPilot GCS software
-
-### AUTO Mode Navigation
-
-**How it works:**
-1. GUIDED mode for takeoff (manual altitude control)
-2. Switch to AUTO mode (ArduPilot takes over)
-3. ArduPilot's mission controller navigates waypoints
-4. Vehicle hovers at each waypoint for 5 seconds
-5. After last waypoint, mission script triggers RTL
-
-**No setpoint streaming** - uses ArduPilot's native mission system.
-
-### Abort Mechanism
-
-**Threading model:**
+**Solution:**
+Edit `kml_parsing/NIDAR_Path_Planning/mover.py`:
 ```python
-# Main thread: Mission execution
-# Daemon thread: Listens for 'abort' input
-
-abort_flag = False  # Shared state
-abort_lock = threading.Lock()  # Thread safety
-
-def abort_listener(controller):
-    while not controller.abort_flag:
-        user_input = input().strip().lower()
-        if user_input == 'abort':
-            with controller.abort_lock:
-                controller.abort_flag = True
-            break
-
-# Main mission loop checks abort flag
-with self.abort_lock:
-    if self.abort_flag:
-        self.safety.return_to_launch()
-        return False
+_, pass_spacing = calculate_pass_spacing(
+    altitude_m=altitude_m,
+    fov_deg=57,
+    overlap=0.30  # Increase from 0.25 to 0.30
+)
 ```
 
-**Thread-safe abort** prevents race conditions.
+### Logs for Debugging
 
-### Pre-Flight Validation
+**ArduPilot logs:**
+```bash
+# SITL logs in:
+~/ardupilot/logs/
 
-**File:** `safety/preflight.py`
-
-```python
-def run_all_checks(self):
-    checks = [
-        ("GPS lock", self.check_gps),
-        ("Vehicle armable", self.check_armable),
-        ("Battery level", self.check_battery),
-        ("Home location", self.check_home_location),
-    ]
-    
-    for name, check_func in checks:
-        if not check_func():
-            return False
-    return True
+# Real hardware logs:
+# Download via Mission Planner or QGC
 ```
 
-**GPS Check:**
-- Minimum 6 satellites (SITL: often 14)
-- 3D fix required
-- EPH/EPV values within limits
-
-**Home Location Check:**
-- Waits up to 60 seconds (SITL needs time)
-- Verifies lat/lon are non-zero
-- Ensures EKF origin is set
+**Mission script logs:**
+- Console output (color-coded)
+- Add `--verbose` flag for DEBUG level (can be implemented)
 
 ---
 
-## 📊 Performance & Specifications
+## 📄 License
 
-### Flight Performance (SITL)
-- Takeoff speed: ~3 m/s vertical
-- Cruise speed: ~3-5 m/s horizontal
-- Waypoint accuracy: ~1-2 meters
-- Hover stability: ±0.5 meters
-- GPS update rate: 10 Hz
-
-### Mission Timing (Typical)
-- Pre-flight checks: 5-10 seconds
-- Takeoff to 10m: 3-5 seconds
-- Per waypoint (30m travel + 5s hover): ~15 seconds
-- Total waypoint time: ~45 seconds (3 waypoints)
-- RTL and landing: 10-15 seconds
-- **Total mission duration: ~1-2 minutes**
-
-### Resource Usage
-- Python memory: ~50-80 MB
-- CPU usage: <5% (mostly idle)
-- Network: Negligible (MAVLink ~50 KB/s)
-
----
-
-## 📄 License & Credits
-
-**Built with:**
-- [ArduPilot](https://ardupilot.org/) - Open-source autopilot
-- [DroneKit-Python](https://github.com/dronekit/dronekit-python) - Python API for drones
-- [MAVLink](https://mavlink.io/) - Communication protocol
-- [QGroundControl](http://qgroundcontrol.com/) - Ground control station
-
-**Architecture:**
-- Mission-based navigation (not offboard control)
-- ArduPilot native flight modes (GUIDED, AUTO, RTL)
-- No ROS dependencies required
-- Compatible with Pixhawk 2.4.8 and newer hardware
-
----
-
-## 📞 Support
-
-**Documentation:**
-- ArduPilot: https://ardupilot.org/copter/
-- DroneKit: https://dronekit-python.readthedocs.io/
-- MAVLink: https://mavlink.io/en/
-
-**Community:**
-- ArduPilot Forum: https://discuss.ardupilot.org/
-- DroneKit Forum: https://discuss.dronekit.io/
-
-**Safety Reminder:**  
-Always follow local drone regulations, maintain line-of-sight, and have manual override capability when flying real hardware.
+This project is licensed under the MIT License.
 
 ---
 
