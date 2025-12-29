@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+<Document>
+
+    <name>AOI - Converted from Google Earth</name>
+    <description>
+        Area of Interest polygon converted from Google Earth KML.
+        Simplified for mission planning and GIS usage.
+    </description>
+
+    <Placemark>
+        <name>AOI Polygon</name>
+
+        <Style>
+            <LineStyle>
+                <color>ff0000ff</color> <!-- Red outline -->
+                <width>2</width>
+            </LineStyle>
+            <PolyStyle>
+                <color>7d00ff00</color> <!-- Semi-transparent green fill -->
+            </PolyStyle>
+        </Style>
+
+        <Polygon>
+            <outerBoundaryIs>
+                <LinearRing>
+                    <coordinates>
+                        77.52420682985448,28.40876419962791,0
+                        77.52716322195877,28.41127838232508,0
+                        77.5250954829494,28.41457196955389,0
+                        77.52096405715378,28.41284716943471,0
+                        77.52420682985448,28.40876419962791,0
+                    </coordinates>
+                </LinearRing>
+            </outerBoundaryIs>
+        </Polygon>
+    </Placemark>
+
+</Document>
+</kml>

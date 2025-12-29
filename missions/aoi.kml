@@ -1,15 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <kml xmlns="http://www.opengis.net/kml/2.2">
 <Document>
-    <name>Disaster Mission - Test AOI 02</name>
-    <description>
-        Medium complexity urban flood-affected area.
-        Designed for refined coverage path testing.
-    </description>
+    <name>Disaster Mission - Area of Interest</name>
+    <description>Flood affected coastal town - AOI</description>
 
     <Placemark>
         <name>AOI Polygon</name>
-
         <Style>
             <LineStyle>
                 <color>ff0000ff</color>
@@ -24,13 +20,7 @@
             <outerBoundaryIs>
                 <LinearRing>
                     <coordinates>
-                        78.487200,17.385600,0
-                        78.489300,17.386500,0
-                        78.491600,17.384900,0
-                        78.490200,17.383200,0
-                        78.488700,17.382700,0
-                        78.486900,17.383800,0
-                        78.487200,17.385600,0
+                        78.81438319915259,19.3799539269051,0 78.81215914793439,19.37775695252951,0 78.81549895808128,19.3755727729199,0 78.819106395761,19.3784315421541,0 78.81563256162697,19.38060517849039,0 78.81438319915259,19.3799539269051,0 
                     </coordinates>
                 </LinearRing>
             </outerBoundaryIs>

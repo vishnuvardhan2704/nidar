@@ -17,6 +17,9 @@ from safety.preflight import PreflightChecks
 from safety.abort import SafetyAbort
 from mission.waypoint_mission import WaypointMission
 from mission.mission_data import MissionData
+from pymavlink import mavutil
+from utils.geotagging import GeotaggingService
+from utils.person_sim import PersonSimulator
 
 
 class MissionController:
@@ -39,6 +42,9 @@ class MissionController:
         self.abort_flag = False
         self.abort_lock = threading.Lock()
         self.abort_mode = 'rtl'  # Default abort mode
+        self.geotag_service = GeotaggingService()
+        self.person_sim = None # Will be initialized after KML loading
+        self.telemetry_thread = None
     
     def connect(self):
         """Establish connection to vehicle."""
@@ -51,58 +57,85 @@ class MissionController:
         self.safety = SafetyAbort(self.vehicle)
         self.mission = WaypointMission(self.vehicle)
         
+        # Senior Dev Parameter Overrides for Mission Success
+        try:
+            MissionLogger.info("Applying production-grade flight overrides...")
+            self.vehicle.parameters['ARSPD_USE'] = 0         # Disable buggy SITL airspeed
+            self.vehicle.parameters['WP_RADIUS'] = 20.0      # Optimal for 18m/s cruise
+            self.vehicle.parameters['WP_LOITER_RAD'] = 50.0 
+            self.vehicle.parameters['Q_ASSIST_SPEED'] = 12.0 # Passive stall safety
+            MissionLogger.success("Parameters set: ARSPD=OFF, WP_RADIUS=20m")
+        except Exception as e:
+            MissionLogger.warning(f"Parameter override failed: {e}")
+        
+        # Start background telemetry logging
+        self.telemetry_thread = threading.Thread(target=self._telemetry_logging_loop, daemon=True)
+        self.telemetry_thread.start()
+        
         return True
+
+    def _telemetry_logging_loop(self):
+        """Background loop for telemetry logging and ML Person Detection Simulation."""
+        MissionLogger.info("Starting 5-second telemetry and detection service...")
+        while self.vehicle:
+            try:
+                # Get fresh location
+                loc = self.vehicle.location.global_relative_frame
+                if not loc or loc.lat is None:
+                    time.sleep(1)
+                    continue
+
+                # 1. Log Telemetry
+                try:
+                    self.geotag_service.log_telemetry(loc.lat, loc.lon, loc.alt)
+                except Exception as e:
+                    # If JSON is corrupted, reset it
+                    MissionLogger.error(f"Log error: {e}. Resetting logs...")
+                    with open(self.geotag_service.telemetry_file, 'w') as f: f.write('[]')
+
+                # 2. Simulate ML Person Detection
+                if self.person_sim:
+                    detected_people = self.person_sim.check_detection(loc.lat, loc.lon, loc.alt)
+                    for person in detected_people:
+                        # 3. Geotag with redundancy protection
+                        if self.geotag_service.add_geotag(person['lat'], person['lon'], label="person"):
+                            MissionLogger.success(f"🔥 [DETECTION] Person detected at {person['lat']:.6f}, {person['lon']:.6f}. Geotagged!")
+            except Exception as e:
+                pass
+            time.sleep(5)
     
     def arm_and_takeoff(self, altitude):
-        """
-        Arm vehicle and takeoff to target altitude in GUIDED mode.
-        
-        Args:
-            altitude: Target altitude in meters
-            
-        Returns:
-            True if successful
-        """
         MissionLogger.header("ARMING AND TAKEOFF")
-        
-        # Set mode to GUIDED
+
+        # 1. GUIDED mode
         MissionLogger.info("Setting GUIDED mode...")
         self.vehicle.mode = VehicleMode("GUIDED")
-        
-        # Wait for mode change
         while self.vehicle.mode.name != "GUIDED":
-            MissionLogger.info("Waiting for GUIDED mode...")
             time.sleep(1)
-        
         MissionLogger.success("GUIDED mode set")
-        
-        # Arm vehicle
+
+        # 2. Arm
         MissionLogger.info("Arming motors...")
         self.vehicle.armed = True
-        
-        # Wait for arming
         while not self.vehicle.armed:
-            MissionLogger.info("Waiting for arming...")
             time.sleep(1)
-        
         MissionLogger.success("Vehicle armed")
-        
-        # Takeoff
-        MissionLogger.state(f"Taking off to {altitude}m...")
+
+        # 3. VTOL TAKEOFF (CORRECT for QuadPlane)
+        MissionLogger.state(f"VTOL taking off to {altitude}m")
         self.vehicle.simple_takeoff(altitude)
-        
-        # Wait until altitude is reached
+
+        # 4. Wait for climb
         while True:
-            current_alt = self.vehicle.location.global_relative_frame.alt
-            MissionLogger.info(f"Altitude: {current_alt:.1f}m / {altitude}m")
-            
-            if current_alt >= altitude * 0.95:
-                MissionLogger.success(f"Reached target altitude: {current_alt:.1f}m")
-                break
-            
+            alt = self.vehicle.location.global_relative_frame.alt
+            MissionLogger.info(f"Altitude: {alt:.1f}m / {altitude}m")
+
+            if alt >= altitude * 0.9:
+                MissionLogger.success("Takeoff successful")
+                return True
+
             time.sleep(1)
-        
-        return True
+
     
     def execute_mission(self):
         """Execute the complete autonomous mission sequence with abort capability."""
@@ -127,6 +160,9 @@ class MissionController:
             if not self.mission.upload_mission(waypoints):
                 MissionLogger.error("Mission upload failed - aborting")
                 return False
+            
+            # Initialize Person Simulator using mission boundary
+            self.person_sim = PersonSimulator(MissionData.BOUNDARY_GPS, num_people=8)
             
             # Step 3: Auto-start countdown (no manual confirmation)
             MissionLogger.header("AUTO-START SEQUENCE")
@@ -236,9 +272,33 @@ class MissionController:
                 
                 time.sleep(1)
             
-            # Step 7: Return to launch after mission complete
-            MissionLogger.header("MISSION COMPLETE - RETURNING HOME")
-            self.safety.return_to_launch()
+            # Step 7: Mission Complete - Programmatic VTOL Land
+            MissionLogger.header("MISSION COMPLETE - INITIATING AUTOMATED LANDING")
+            
+            # Switch to GUIDED for precise control
+            self.vehicle.mode = VehicleMode("GUIDED")
+            while self.vehicle.mode.name != "GUIDED":
+                time.sleep(1)
+            
+            # 1. Slow down
+            self.vehicle.groundspeed = 7.0 
+            
+            # 2. Return to home position
+            home = self.vehicle.home_location
+            MissionLogger.info("Returning to home base...")
+            self.vehicle.simple_goto(home)
+            
+            # 3. Monitor arrival
+            while True:
+                curr = self.vehicle.location.global_relative_frame
+                dist = self.mission._get_distance_meters(curr.lat, curr.lon, home.lat, home.lon)
+                if dist < 10: # Within 10m of home
+                    break
+                time.sleep(1)
+            
+            # 4. Direct VTOL land
+            MissionLogger.state("Executing final VTOL Landing")
+            self.vehicle.mode = VehicleMode("LAND")
             
             # Step 8: Monitor landing
             while not self.safety.monitor_landing():

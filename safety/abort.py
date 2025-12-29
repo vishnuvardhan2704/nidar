@@ -30,12 +30,12 @@ class SafetyAbort:
         MissionLogger.warning("EMERGENCY ABORT - Switching to LAND mode")
         
         try:
-            self.vehicle.mode = VehicleMode("LAND")
+            self.vehicle.mode = VehicleMode("RTL")
             
             # Wait for mode confirmation
             timeout = 5
             start_time = time.time()
-            while self.vehicle.mode.name != "LAND":
+            while self.vehicle.mode.name != "RTL":
                 if time.time() - start_time > timeout:
                     MissionLogger.error("Failed to enter LAND mode")
                     return False

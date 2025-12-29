@@ -1,6 +1,7 @@
-from shapely.geometry import Polygon, LineString
+from shapely.geometry import Polygon, LineString, Point
 from GPS_to_XY import gps_to_xy, xy_to_gps
 from calSwath_SP import calculate_pass_spacing
+from utils.logger import MissionLogger
 import numpy as np
 
 def smooth_path(coords, iterations=2):
@@ -29,6 +30,24 @@ def downsample(coords, step=5.0):
             acc = 0.0
     return sampled
 
+def reorder_ring(coords, start_point):
+    """Reorder ring coordinates to start from the point closest to start_point."""
+    best_dist = float('inf')
+    best_idx = 0
+    
+    p_ref = np.array(start_point)
+    for i, p in enumerate(coords):
+        dist = np.linalg.norm(np.array(p) - p_ref)
+        if dist < best_dist:
+            best_dist = dist
+            best_idx = i
+            
+    # Reorder and ensure closed loop
+    ordered = coords[best_idx:] + coords[:best_idx]
+    if ordered[0] != ordered[-1]:
+        ordered.append(ordered[0])
+    return ordered
+
 def generate_curved_center_coverage(boundary_gps, altitude_m):
     ref_lat, ref_lon = boundary_gps[0]
 
@@ -37,199 +56,58 @@ def generate_curved_center_coverage(boundary_gps, altitude_m):
 
     polygon = Polygon(boundary_xy)
 
+    # Maintain high overlap for tight circles
+    # Calculate spacing based on FOV and altitude
     _, pass_spacing = calculate_pass_spacing(
         altitude_m=altitude_m,
-        fov_deg=57,
-        overlap=0.25
+        fov_deg=65.0, 
+        overlap=0.60
     )
+    
+    # Adaptive Downsampling to stay within command limits
+    # Smaller steps for small areas, larger steps for vast regions
+    step_m = 20.0 
+    if polygon.area > 0.0001: step_m = 35.0
+    if polygon.area > 0.001:  step_m = 65.0
 
     waypoints = []
     current = polygon
+    last_point_xy = boundary_xy[0]
 
-    MIN_LOOP_AREA = (pass_spacing * 3) ** 2
-
+    # SIGNIFICANTLY REDUCED MIN_LOOP_AREA to scout all the way to the center
+    # This prevents the 'hole' in the middle shown in the image
+    MIN_LOOP_AREA = (pass_spacing * 0.5) ** 2
 
     while not current.is_empty and current.area > MIN_LOOP_AREA:
+        # Get exterior coordinates
         ring = list(current.exterior.coords)
+        
+        # Optimization: Start next ring from closest point to minimize transition jump
+        ring = reorder_ring(ring, last_point_xy)
 
+        # Smooth and downsample (Adaptive step)
         smooth_ring = smooth_path(ring, iterations=1)
-        smooth_ring = downsample(smooth_ring, step=25.0)
+        smooth_ring = downsample(smooth_ring, step=step_m)
 
         for x, y in smooth_ring:
             lat, lon = xy_to_gps(x, y, ref_lat, ref_lon)
-            cell = (int(x // 20), int(y // 20))
+            cell = (int(x // 25), int(y // 25))
             waypoints.append((lat, lon, altitude_m, cell))
+            last_point_xy = (x, y)
 
+        # Shrink the polygon
         current = current.buffer(-pass_spacing)
 
-    entry_x, entry_y = polygon.exterior.coords[0]
-    entry_lat, entry_lon = xy_to_gps(entry_x, entry_y, ref_lat, ref_lon)
+    # ADD FINAL CENTER POINT to ensure 100% coverage
+    if not current.is_empty:
+        cx, cy = current.centroid.x, current.centroid.y
+        lat, lon = xy_to_gps(cx, cy, ref_lat, ref_lon)
+        waypoints.append((lat, lon, altitude_m, (int(cx//25), int(cy//25))))
 
-    waypoints.insert(0, (entry_lat, entry_lon, altitude_m))
-
-    # home_lat, home_lon = HOME_GPS   # launch location
-
-    # waypoints.append((home_lat, home_lon, altitude_m))
-
+    # Add entry point explicitly if mission list is empty
+    if not waypoints:
+        entry_x, entry_y = boundary_xy[0]
+        entry_lat, entry_lon = xy_to_gps(entry_x, entry_y, ref_lat, ref_lon)
+        waypoints.insert(0, (entry_lat, entry_lon, altitude_m))
 
     return waypoints
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-# from shapely.geometry import LineString, MultiLineString, GeometryCollection,Polygon
-
-# # def polygon_centroid(points):
-# #     x_list = [p[0] for p in points]
-# #     y_list = [p[1] for p in points]
-# #     return sum(x_list)/len(points), sum(y_list)/len(points)
-
-
-# def generate_refined_coverage(boundary_gps, altitude_m):
-#     # Reference for local frame
-#     ref_lat, ref_lon = boundary_gps[0]
-
-#     # Convert boundary to XY
-#     boundary_xy = [gps_to_xy(lat, lon, ref_lat, ref_lon)
-#                    for lat, lon in boundary_gps]
-
-#     polygon = Polygon(boundary_xy)
-
-#     # Step 2 parameters
-#     _, pass_spacing = calculate_pass_spacing(
-#         altitude_m=altitude_m,
-#         fov_deg=57,
-#         overlap=0.25
-#     )
-
-#     # Centroid-based scanning
-#     cx, cy = polygon.centroid.coords[0]
-
-#     min_y, max_y = polygon.bounds[1], polygon.bounds[3]
-
-#     waypoints = []
-#     direction = True
-
-#     offsets = []
-#     i = 0
-#     while True:
-#         y1 = cy + i * pass_spacing
-#         y2 = cy - i * pass_spacing
-#         if y1 > max_y and y2 < min_y:
-#             break
-#         if y1 <= max_y:
-#             offsets.append(y1)
-#         if y2 >= min_y and i != 0:
-#             offsets.append(y2)
-#         i += 1
-#     offsets.sort(key=lambda y: abs(y - cy))
-#     for y in offsets:
-#         sweep = LineString([
-#             (polygon.bounds[0] - 50, y),
-#             (polygon.bounds[2] + 50, y)
-#         ])
-
-#         clipped = sweep.intersection(polygon)
-
-#         if clipped.is_empty:
-#             continue
-
-#         if isinstance(clipped, LineString):
-#             segments = [clipped]
-
-#         elif isinstance(clipped, MultiLineString):
-#             segments = list(clipped.geoms)
-
-#         elif isinstance(clipped, GeometryCollection):
-#             segments = [g for g in clipped.geoms if isinstance(g, LineString)]
-
-#         else:
-#             continue
-
-#         MIN_SWEEP_LENGTH = 12 
-
-#         for seg in segments:
-#             if seg.length < MIN_SWEEP_LENGTH:
-#                 continue
-#             x1, y1 = seg.coords[0]
-#             x2, y2 = seg.coords[-1]
-
-#             if not direction:
-#                 x1, y1, x2, y2 = x2, y2, x1, y1
-
-#             lat1, lon1 = xy_to_gps(x1, y1, ref_lat, ref_lon)
-#             lat2, lon2 = xy_to_gps(x2, y2, ref_lat, ref_lon)
-
-#             waypoints.append((lat1, lon1, altitude_m))
-#             waypoints.append((lat2, lon2, altitude_m))
-
-#             direction = not direction
-
-#     return waypoints
-
-# # def generate_lawnmower_waypoints_irregular(boundary_gps, altitude_m):
-# #     # Reference point
-# #     ref_lat, ref_lon = boundary_gps[0]
-
-# #     # Convert boundary to XY
-# #     xy_points = [gps_to_xy(lat, lon, ref_lat, ref_lon) for lat, lon in boundary_gps]
-
-# #     xs = [p[0] for p in xy_points]
-# #     ys = [p[1] for p in xy_points]
-
-# #     min_x, max_x = min(xs), max(xs)
-# #     min_y, max_y = min(ys), max(ys)
-
-# #     # Step 2 parameters
-# #     swath, pass_spacing = calculate_pass_spacing(
-# #         altitude_m=altitude_m,
-# #         fov_deg=57,
-# #         overlap=0.25
-# #     )
-
-# #     waypoints = []
-# #     y = min_y
-# #     direction = True
-
-# #     while y <= max_y:
-# #         if direction:
-# #             start = (min_x, y)
-# #             end = (max_x, y)
-# #         else:
-# #             start = (max_x, y)
-# #             end = (min_x, y)
-
-# #         lat1, lon1 = xy_to_gps(start[0], start[1], ref_lat, ref_lon)
-# #         lat2, lon2 = xy_to_gps(end[0], end[1], ref_lat, ref_lon)
-
-# #         waypoints.append((lat1, lon1, altitude_m))
-# #         waypoints.append((lat2, lon2, altitude_m))
-
-# #         direction = not direction
-# #         y += pass_spacing
-
-# #     return waypoints

@@ -49,7 +49,7 @@ echo "  Altitude: ${ALTITUDE}m"
 # Step 3: Generate waypoints and get home location
 echo ""
 echo -e "${YELLOW}[2/5] Generating Waypoints${NC}"
-source .venv/bin/activate
+source venv/bin/activate
 
 python3 << EOF
 import sys
@@ -117,11 +117,11 @@ export PATH=/usr/bin:/bin:/usr/local/bin:/usr/sbin:/sbin:$PATH
 cd ~/ardupilot
 
 # Start SITL directly (bypass sim_vehicle.py terminal issues)
-/home/vishnu/ardupilot/build/sitl/bin/arduplane \
+/home/shaik-abdullah/ardupilot/build/sitl/bin/arduplane \
     --model quadplane \
     --speedup 1 \
     --slave 0 \
-    --defaults /home/vishnu/ardupilot/Tools/autotest/default_params/quadplane.parm \
+    --defaults /home/shaik-abdullah/ardupilot/Tools/autotest/default_params/quadplane.parm \
     --sim-address=127.0.0.1 \
     -I0 \
     --home "$HOME_LOCATION" \
@@ -211,7 +211,7 @@ echo ""
 echo -e "${BLUE}════════════════════════════════════════════════════════════${NC}"
 echo ""
 
-source .venv/bin/activate
+source venv/bin/activate
 python3 mission_control.py
 
 MISSION_EXIT=$?

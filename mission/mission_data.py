@@ -10,8 +10,8 @@ from dronekit import LocationGlobalRelative
 class MissionData:
     """Defines waypoint mission for autonomous flight."""
     
-    # Takeoff altitude (meters above home)
-    TAKEOFF_ALTITUDE = 10.0
+    # Takeoff altitude (meters above home) - 40m to clear all obstacles (trees)
+    TAKEOFF_ALTITUDE = 40.0
     
     # Default airspeed (m/s)
     DEFAULT_AIRSPEED = 5.0
@@ -20,10 +20,13 @@ class MissionData:
     MISSION_SOURCE = os.getenv('MISSION_SOURCE', 'static')
     
     # KML file path (for KML missions)
-    KML_FILE = os.getenv('KML_FILE', 'missions/aoi.kml')
+    KML_FILE = os.getenv('KML_FILE', 'missions/new_area.kml')
     
     # KML mission altitude (meters)
     KML_ALTITUDE = float(os.getenv('KML_ALTITUDE', '15.24'))
+
+    # Boundary coordinates (populated during KML loading)
+    BOUNDARY_GPS = None
     
     @staticmethod
     def get_waypoints():
@@ -57,10 +60,13 @@ class MissionData:
         
         if MissionData.MISSION_SOURCE == 'kml':
             # Load waypoints from KML file
-            from mission.kml_loader import load_waypoints_from_kml
+            from mission.kml_loader import load_waypoints_from_kml, extract_boundary_from_kml
             
             if not os.path.exists(MissionData.KML_FILE):
                 raise FileNotFoundError(f"KML file not found: {MissionData.KML_FILE}")
+            
+            # Cache the boundary for simulation purposes (ML Person Detection)
+            MissionData.BOUNDARY_GPS = extract_boundary_from_kml(MissionData.KML_FILE)
             
             return load_waypoints_from_kml(MissionData.KML_FILE, MissionData.KML_ALTITUDE)
         
